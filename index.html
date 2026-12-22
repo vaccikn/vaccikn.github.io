@@ -162,9 +162,30 @@
       text-align: center;
     }
 
-    .home-bookmark {
-      min-height: max(calc(100% - var(--bookmark-top)), calc(815.592 * var(--u)));
+    #home-bookmark {
+      --peek: calc(25 * var(--u));
+      --note-font: calc(18 * var(--u));
+      --note-spacing: calc(16.874 * var(--u));
+      --note-bottom: calc(12 * var(--u));
+      touch-action: pan-x pinch-zoom;
     }
+
+    .home-bookmark {
+      display: flex;
+      flex-direction: column;
+      gap: var(--note-spacing);
+      min-height: calc(100% - var(--bookmark-top) + 2.75 * var(--note-font) - var(--peek)
+        + var(--note-bottom) + var(--spring-depth, 0px));
+      padding-bottom: 0;
+    }
+
+    .bookmark-tail {
+      flex: none;
+      margin-top: auto;
+      padding-bottom: var(--spring-depth, 0px);
+    }
+
+    .bookmark-note { padding-bottom: var(--note-bottom); }
 
     .bookmark-links {
       margin: 0;
@@ -173,8 +194,8 @@
     }
 
     .bookmark-note {
-      margin: calc(16.874 * var(--u)) 0 0;
-      font-size: calc(18 * var(--u));
+      margin: 0;
+      font-size: var(--note-font);
       line-height: 1.375;
     }
 
@@ -188,6 +209,7 @@
     .portfolio, .watermark { transition-property: none; }
 
     @media (prefers-reduced-motion: no-preference) {
+      #home-bookmark { --spring-depth: clamp(100px, 20svh, 200px); }
       .portfolio { transition: --accent 180ms ease; }
       .watermark { transition: color 180ms ease; }
       .page:not([hidden]) .intro { animation: appear 240ms ease both; }
@@ -275,8 +297,15 @@
       }
 
       .bookmark { padding: calc(var(--notch) + 0.4rem) 0 2rem; font-size: 1.1rem; }
-      .home-bookmark { min-height: max(100%, 37rem); }
-      .bookmark-note { margin-top: 0.9rem; font-size: 0.9rem; }
+      #home-bookmark {
+        --peek: 1.2rem;
+        --note-font: 0.9rem;
+        --note-spacing: 0.9rem;
+        --note-bottom: 0.65rem;
+        min-height: 26rem;
+      }
+
+      .home-bookmark { padding-bottom: 0; }
     }
   </style>
 <!-- Source Serif Pro font license
@@ -461,8 +490,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <li><a href="#writings">Writings</a></li>
           <li><a href="#daily">Daily</a></li>
         </ul>
-        <p class="bookmark-note">The<br>bookmarks<br>are scrollable!</p>
-        <div class="bookmark-repeat" aria-hidden="true"></div>
+        <div class="bookmark-tail">
+          <p class="bookmark-note">The bookmarks<br>are scrollable!</p>
+        </div>
       </div>
     </nav>
 
@@ -479,11 +509,62 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const pages = new Map(Array.from(document.querySelectorAll(".page"), page => [page.id, page]));
     const pageLinks = document.querySelectorAll('a[href^="#"]');
     const homeBookmark = document.querySelector("#home-bookmark");
+    const homeTail = homeBookmark.querySelector(".bookmark-tail");
     const sectionBookmark = document.querySelector("#section-bookmark");
     const items = sectionBookmark.querySelector(".bookmark-links");
     const sectionRepeats = sectionBookmark.querySelector(".bookmark-repeat");
     const narrowLayout = window.matchMedia("(max-width: 640px)");
     let currentPage = "";
+    let releaseTimer;
+    let springFrame;
+    let homeTouch;
+
+    function homeScrollBounds() {
+      const depth = parseFloat(getComputedStyle(homeTail).paddingBottom);
+      const maximum = homeBookmark.scrollHeight - homeBookmark.clientHeight;
+      return { edge: Math.max(0, maximum - depth), depth };
+    }
+
+    function cancelHomeSpring() {
+      clearTimeout(releaseTimer);
+      cancelAnimationFrame(springFrame);
+      springFrame = undefined;
+    }
+
+    function releaseHomeBookmark() {
+      cancelHomeSpring();
+      const { edge, depth } = homeScrollBounds();
+      const pull = homeBookmark.scrollTop - edge;
+      if (pull < 1 || !depth || homeBookmark.hidden) return;
+
+      const start = performance.now();
+      function animate(now) {
+        const progress = Math.min(1, (now - start) / 420);
+        // A damped oscillation lets the ribbon settle at the last readable line.
+        const displacement = progress < 1 ? pull * Math.exp(-7 * progress) * Math.cos(8 * progress) : 0;
+        homeBookmark.scrollTop = edge + displacement;
+        springFrame = progress < 1 ? requestAnimationFrame(animate) : undefined;
+      }
+      springFrame = requestAnimationFrame(animate);
+    }
+
+    function moveHomeBookmark(delta) {
+      cancelHomeSpring();
+      const top = homeBookmark.scrollTop;
+      const { edge, depth } = homeScrollBounds();
+      if (delta > 0 && top + delta > edge && depth) {
+        const pull = Math.min(depth, Math.max(0, top - edge));
+        const extra = delta - Math.max(0, edge - top);
+        // Each extra bit of movement gets harder as the blank area stretches.
+        homeBookmark.scrollTop = edge + pull + (depth - pull) * extra / (depth + extra);
+      } else {
+        homeBookmark.scrollTop = top + delta;
+      }
+
+      if (!homeTouch && homeBookmark.scrollTop > edge + 1) {
+        releaseTimer = setTimeout(releaseHomeBookmark, 140);
+      }
+    }
 
     function fillBookmarkLoop(bookmark) {
       const source = bookmark.querySelector(".bookmark-links");
@@ -547,11 +628,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       const customItems = template ? Array.from(template.content.children).filter(entry => entry.tagName === "LI") : [];
       const hasBookmark = Boolean(customItems.length || itemLabel);
       document.title = title.textContent + " | Andrew Tsao Zhang";
+      cancelHomeSpring();
+      homeTouch = undefined;
       homeBookmark.hidden = currentPage !== "home";
       sectionBookmark.hidden = !hasBookmark;
 
       if (currentPage === "home") {
-        fillBookmarkLoop(homeBookmark);
         homeBookmark.scrollTop = 0;
       }
 
@@ -579,32 +661,77 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     // On wide screens, scrolling over the page also moves the bookmark.
     portfolio.addEventListener("wheel", event => {
       const bookmark = homeBookmark.hidden ? sectionBookmark : homeBookmark;
-      if (narrowLayout.matches || bookmark.hidden || bookmark.contains(event.target)
-          || event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)
-          || !event.cancelable) return;
+      if (bookmark.hidden || event.ctrlKey || event.shiftKey || !event.deltaY
+          || Math.abs(event.deltaX) > Math.abs(event.deltaY) || !event.cancelable) return;
 
-      const documentScroll = document.scrollingElement;
-      const pageCanScroll = event.deltaY > 0
-        ? documentScroll.scrollTop + documentScroll.clientHeight < documentScroll.scrollHeight - 1
-        : documentScroll.scrollTop > 0;
-      if (pageCanScroll) return;
+      if (bookmark.contains(event.target)) {
+        if (bookmark !== homeBookmark) return;
+      } else {
+        if (narrowLayout.matches) return;
+        const documentScroll = document.scrollingElement;
+        const pageCanScroll = event.deltaY > 0
+          ? documentScroll.scrollTop + documentScroll.clientHeight < documentScroll.scrollHeight - 1
+          : documentScroll.scrollTop > 0;
+        if (pageCanScroll) return;
+      }
 
-      const previous = bookmark.scrollTop;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bookmark.clientHeight : 1;
-      bookmark.scrollTop = previous + event.deltaY * unit;
-      if (bookmark.scrollTop !== previous) event.preventDefault();
+      const delta = event.deltaY * unit;
+      if (bookmark === homeBookmark) {
+        moveHomeBookmark(delta);
+        event.preventDefault();
+      } else {
+        const previous = bookmark.scrollTop;
+        bookmark.scrollTop = previous + delta;
+        if (bookmark.scrollTop !== previous) event.preventDefault();
+      }
     }, { passive: false });
 
-    const bookmarkSize = new ResizeObserver(entries => {
-      for (const { target } of entries) {
-        fillBookmarkLoop(target);
+    homeBookmark.addEventListener("touchstart", event => {
+      if (event.touches.length !== 1) {
+        homeTouch = undefined;
+        releaseHomeBookmark();
+        return;
       }
+      const { clientX, clientY } = event.touches[0];
+      cancelHomeSpring();
+      homeTouch = { x: clientX, y: clientY, dragging: false };
+    }, { passive: true });
+
+    homeBookmark.addEventListener("touchmove", event => {
+      if (!homeTouch || event.touches.length !== 1 || !event.cancelable) return;
+      const { clientX, clientY } = event.touches[0];
+      const delta = homeTouch.y - clientY;
+      if (!homeTouch.dragging && (Math.abs(delta) < 6 || Math.abs(delta) < Math.abs(clientX - homeTouch.x))) return;
+      homeTouch.dragging = true;
+      homeTouch.y = clientY;
+      moveHomeBookmark(delta);
+      event.preventDefault();
+    }, { passive: false });
+
+    for (const type of ["touchend", "touchcancel"]) {
+      homeBookmark.addEventListener(type, () => {
+        homeTouch = undefined;
+        releaseHomeBookmark();
+      }, { passive: true });
+    }
+
+    homeBookmark.addEventListener("keydown", event => {
+      if (event.key !== "End") return;
+      event.preventDefault();
+      cancelHomeSpring();
+      homeBookmark.scrollTop = homeScrollBounds().edge;
     });
 
-    for (const bookmark of [homeBookmark, sectionBookmark]) {
-      bookmark.addEventListener("scroll", () => loopBookmark(bookmark), { passive: true });
-      bookmarkSize.observe(bookmark);
-    }
+    homeBookmark.addEventListener("scroll", () => {
+      if (homeTouch || springFrame || homeBookmark.scrollTop <= homeScrollBounds().edge + 1) return;
+      clearTimeout(releaseTimer);
+      releaseTimer = setTimeout(releaseHomeBookmark, 140);
+    }, { passive: true });
+
+    const bookmarkSize = new ResizeObserver(() => fillBookmarkLoop(sectionBookmark));
+    bookmarkSize.observe(sectionBookmark);
+    sectionBookmark.addEventListener("scroll", () => loopBookmark(sectionBookmark), { passive: true });
 
     window.addEventListener("hashchange", renderPage);
     renderPage();
