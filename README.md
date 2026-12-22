@@ -22,7 +22,7 @@ Paste this block inside the section you want to edit, just before its closing `<
 </template>
 ```
 
-If you use the PDF example, add your PDF at `files/reading-notes.pdf` in the repository or change the link to match its actual path. The bookmark loops through the rows you give it. Sections without custom entries use their `data-item` value to generate placeholders.
+If you use the PDF example, add your PDF at `files/reading-notes.pdf` in the repository or change the link to match its actual path. Scroll past the last row to stretch the bookmark. Keep pulling to loop back to the first row. Sections without custom entries use their `data-item` value to generate placeholders.
 
 ## Add a page
 
